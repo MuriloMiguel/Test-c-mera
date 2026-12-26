@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Teste de câmera web</title>
+<style>
+:root{color-scheme:dark;--bg:#101112;--field:#1d1f21;--line:#36393d;--ink:#f3f3f1;--dim:#a9adb2;--rec:#ff4b3e;--ok:#8fd694;--warn:#ffc56b}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0 auto;max-width:640px;padding:16px 16px 56px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{font-size:26px;line-height:1.15;margin:4px 0 12px}
+h2{font-size:20px;margin:36px 0 6px}
+p{margin:0 0 12px;color:var(--dim)}
+button,select,.file{min-height:48px;width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+button,.file{font-weight:600;cursor:pointer;text-align:center;display:block}
+button:disabled,select:disabled{opacity:.45}
+:focus-visible,.file:focus-within{outline:3px solid var(--warn);outline-offset:2px}
+label.f{display:block;font-size:14px;color:var(--dim)}
+label.f select{margin-top:4px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.wide{grid-column:1/-1}
+video{display:block;width:100%;background:#000;border-radius:10px}
+#live{height:58vh;object-fit:contain}
+#stats{min-height:48px;margin:8px 0;font-size:15px;font-variant-numeric:tabular-nums}
+#rec{background:var(--rec);border-color:var(--rec);color:#1a0503;margin:4px 0 16px}
+#msg{color:var(--warn);min-height:24px;margin:8px 0;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:9px 6px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500}
+.ok{color:var(--ok)}.bad{color:var(--warn)}
+.clip{padding:16px 0;border-bottom:1px solid var(--line)}
+.clip video{max-height:50vh;object-fit:contain}
+.clip p{margin:8px 0;color:var(--ink)}
+.box{overflow:hidden;border-radius:10px;background:#000;height:44vh}
+.box video{height:100%;object-fit:contain;border-radius:0}
+input[type=range]{width:100%;height:44px;accent-color:var(--rec)}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:var(--field);padding:12px;border-radius:10px}
+</style>
+</head>
+<body>
+<h1>Teste de câmera web</h1>
+<video id="live" autoplay muted playsinline></video>
+<div id="stats">Câmera fechada.</div>
+<button id="rec" disabled>Gravar</button>
+<div id="msg" role="status"></div>
+
+<div class="grid">
+  <button id="open" class="wide">Abrir câmera</button>
+  <label class="f wide">Câmera<select id="cam"><option value="">Traseira padrão</option></select></label>
+  <label class="f">Resolução<select id="res"><option value="1280x720">720p</option><option value="1920x1080" selected>1080p</option><option value="3840x2160">4K</option></select></label>
+  <label class="f">Fps pedido<select id="fps"><option>30</option><option selected>60</option></select></label>
+  <label class="f">Codec<select id="codec"></select></label>
+  <label class="f">Bitrate<select id="rate"><option value="8">8 Mbps</option><option value="12">12 Mbps</option><option value="20">20 Mbps</option><option value="30" selected>30 Mbps</option><option value="50">50 Mbps</option><option value="80">80 Mbps</option></select></label>
+</div>
+
+<h2>Diagnóstico automático</h2>
+<p>Abre cada combinação por alguns segundos e mede o fps real. Faça em lugar bem iluminado: pouca luz derruba o fps.</p>
+<button id="diag">Rodar diagnóstico</button>
+<table id="dt" hidden><thead><tr><th>Pedido</th><th>Entregue</th><th>Fps real</th></tr></thead><tbody></tbody></table>
+
+<h2>Clipes gravados</h2>
+<p id="none">Nenhum ainda. Os clipes somem ao fechar ou recarregar a página, então salve os que quiser guardar.</p>
+<div id="clips"></div>
+
+<h2>Comparar com a câmera nativa</h2>
+<p>Grave a mesma cena no app de câmera e escolha o vídeo aqui. O zoom vale para os dois.</p>
+<label class="file">Escolher vídeo da câmera nativa<input id="nat" type="file" accept="video/*"></label>
+<div id="cmp" hidden>
+  <div class="grid" style="margin-top:12px">
+    <div>Web<div class="box"><video id="va" muted loop playsinline></video></div></div>
+    <div>Nativa<div class="box"><video id="vb" muted loop playsinline></video></div></div>
+  </div>
+  <p id="natinfo" style="margin-top:8px"></p>
+  <label class="f">Zoom<input id="zoom" type="range" min="1" max="8" step="0.5" value="1"></label>
+  <button id="play">Reproduzir / pausar os dois</button>
+</div>
+
+<h2>Relatório</h2>
+<button id="copy">Copiar relatório</button>
+<pre id="report" hidden></pre>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const num = (n, d = 1) => n.toLocaleString('pt-BR', {minimumFractionDigits: d, maximumFractionDigits: d});
+const live = $('live');
+let stream = null, recorder = null, busy = false, lock = null, seq = 0;
+const log = {navegador: navigator.userAgent, codecs: [], capacidades: null, diagnostico: [], clipes: []};
+const say = t => { $('msg').textContent = t; };
+
+// ---------- codecs: primeira variante que o navegador aceita ----------
+const V = {
+  'HEVC (H.265)': [['video/mp4', ['hvc1.1.6.L153.B0', 'hvc1.1.6.L123.B0', 'hvc1.1.6.L93.B0', 'hvc1']], ['video/x-matroska', ['hvc1.1.6.L123.B0', 'hvc1']]],
+  'H.264': [['video/mp4', ['avc1.640033', 'avc1.64002A', 'avc1.640028', 'avc1.42E01E', 'avc1']], ['video/webm', ['h264']], ['video/x-matroska', ['avc1']]],
+  'AV1': [['video/mp4', ['av01.0.09M.08', 'av01']], ['video/webm', ['av1']]],
+  'VP9': [['video/webm', ['vp9']], ['video/mp4', ['vp09.00.41.08']]],
+  'VP8': [['video/webm', ['vp8']]]
+};
+function findMime(list) {
+  for (const [box, codecs] of list) for (const c of codecs) for (const a of ['mp4a.40.2', 'opus']) {
+    const m = `${box};codecs="${c},${a}"`;
+    if (MediaRecorder.isTypeSupported(m)) return m;
+  }
+}
+if (window.MediaRecorder) for (const [name, list] of Object.entries(V)) {
+  const m = findMime(list);
+  log.codecs.push(`${name}: ${m || 'não suportado'}`);
+  const o = new Option(m ? name : `${name} (sem suporte)`, m || '');
+  o.disabled = !m;
+  $('codec').add(o);
+}
+const first = [...$('codec').options].findIndex(o => !o.disabled);
+if (first >= 0) $('codec').selectedIndex = first;
+
+// ---------- câmera ----------
+function close() { stream?.getTracks().forEach(t => t.stop()); stream = null; live.srcObject = null; }
+
+async function open(res = $('res').value, fps = +$('fps').value, audio = true) {
+  close();
+  const [w, h] = res.split('x').map(Number);
+  const id = $('cam').value;
+  const video = {width: {ideal: w}, height: {ideal: h}, frameRate: {ideal: fps}};
+  if (id) video.deviceId = {exact: id}; else video.facingMode = {ideal: 'environment'};
+  stream = await navigator.mediaDevices.getUserMedia({
+    video, audio: audio && {echoCancellation: false, noiseSuppression: false, autoGainControl: false}
+  });
+  const track = stream.getVideoTracks()[0];
+  live.srcObject = stream;
+  live.style.transform = track.getSettings().facingMode === 'user' ? 'scaleX(-1)' : '';
+  await live.play().catch(() => {});
+  return track;
+}
+
+async function listCams(current) {
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  $('cam').replaceChildren(...cams.map((d, i) => new Option(d.label || `Câmera ${i + 1}`, d.deviceId)));
+  if (current) $('cam').value = current;
+}
+
+function explain(e) {
+  return ({
+    NotAllowedError: 'Permissão negada. Libere câmera e microfone nas configurações do site.',
+    NotReadableError: 'A câmera está em uso por outro app ou não pôde ser aberta.',
+    NotFoundError: 'Câmera ou microfone não encontrado.',
+    OverconstrainedError: 'A câmera não aceita essa combinação.'
+  })[e.name] || `Erro: ${e.name} ${e.message}`;
+}
+
+function setBusy(on) {
+  busy = on;
+  for (const id of ['open', 'cam', 'res', 'fps', 'codec', 'rate', 'diag']) $(id).disabled = on;
+  $('rec').disabled = recorder ? false : on || !stream || !$('codec').value;
+}
+
+async function reopen() {
+  if (busy) return;
+  setBusy(true); say('');
+  try {
+    const track = await open();
+    await listCams(track.getSettings().deviceId);
+    log.capacidades = {camera: track.label, capacidades: track.getCapabilities?.() ?? null, ajustes: track.getSettings()};
+  } catch (e) { close(); say(explain(e)); $('stats').textContent = 'Câmera fechada.'; }
+  setBusy(false);
+}
+$('open').onclick = reopen;
+for (const id of ['cam', 'res', 'fps']) $(id).onchange = () => { if (stream) reopen(); };
+
+// ---------- fps real: conta os quadros que chegam à prévia ----------
+let frames = 0;
+const hasFrames = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+if (hasFrames) {
+  let last = 0;
+  const tick = (_, m) => {
+    const d = m.presentedFrames - last;
+    frames += d > 0 && d < 30 ? d : 1;
+    last = m.presentedFrames;
+    live.requestVideoFrameCallback(tick);
+  };
+  live.requestVideoFrameCallback(tick);
+}
+let f0 = 0, t0 = performance.now();
+setInterval(() => {
+  const now = performance.now(), fps = (frames - f0) * 1000 / (now - t0);
+  f0 = frames; t0 = now;
+  if (!stream) return;
+  const s = stream.getVideoTracks()[0].getSettings();
+  let text = `${live.videoWidth}×${live.videoHeight} · fps real ${hasFrames ? num(fps) : 'indisponível'} · fps configurado ${s.frameRate ? num(s.frameRate, 0) : '?'}`;
+  if (recorder) text = `● ${num((now - recorder.t) / 1000, 0)} s · ${text}`;
+  $('stats').textContent = text;
+}, 1000);
+
+// ---------- gravação ----------
+$('rec').onclick = () => {
+  if (recorder) { recorder.stop(); $('rec').disabled = true; return; }
+  const mime = $('codec').value, codec = $('codec').selectedOptions[0].text, target = +$('rate').value;
+  const asked = `${$('res').selectedOptions[0].text}, ${$('fps').value} fps`;
+  const chunks = [];
+  let r;
+  try {
+    r = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: target * 1e6, audioBitsPerSecond: 192000});
+  } catch (e) { say(explain(e)); return; }
+  r.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  r.onerror = e => say(`A gravação falhou: ${e.error?.name || 'erro'}. Tente outro codec ou uma resolução menor.`);
+  r.onstop = () => {
+    const secs = (performance.now() - r.t) / 1000, fps = (frames - r.f) / secs;
+    recorder = null;
+    $('rec').textContent = 'Gravar';
+    lock?.release().catch(() => {}); lock = null;
+    setBusy(false);
+    const blob = new Blob(chunks, {type: mime.split(';')[0]});
+    if (blob.size) addClip({blob, codec, mime, target, asked, secs, fps, size: `${live.videoWidth}×${live.videoHeight}`});
+    else say('A gravação saiu vazia. Tente outro codec ou uma resolução menor.');
+  };
+  try { r.start(1000); } catch (e) { say(explain(e)); return; }
+  r.t = performance.now(); r.f = frames;
+  recorder = r; say('');
+  $('rec').textContent = 'Parar';
+  setBusy(true);
+  navigator.wakeLock?.request('screen').then(l => { if (recorder) lock = l; else l.release(); }).catch(() => {});
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && recorder?.state === 'recording') { recorder.stop(); say('A gravação parou porque a página saiu da tela.'); }
+});
+
+function addClip(c) {
+  const n = ++seq, url = URL.createObjectURL(c.blob);
+  const mbps = c.blob.size * 8 / c.secs / 1e6;
+  const box = c.mime.split(';')[0], ext = box === 'video/mp4' ? 'mp4' : box === 'video/webm' ? 'webm' : 'mkv';
+  const info = `${c.size} · ${c.codec} · ${num(c.secs)} s · ${num(c.blob.size / 1e6)} MB · bitrate real ${num(mbps)} Mbps (pedido ${c.target})${hasFrames ? ` · ${num(c.fps)} fps na prévia` : ''}`;
+  log.clipes.push(`#${n} pedido ${c.asked} → ${info} · ${c.mime}`);
+  $('none').hidden = true;
+  const d = document.createElement('div'); d.className = 'clip';
+  const v = Object.assign(document.createElement('video'), {src: url, controls: true, playsInline: true, preload: 'metadata'});
+  const p = document.createElement('p'); p.textContent = `Clipe ${n}: ${info}`;
+  v.onerror = () => { p.textContent += ' · Este navegador não reproduz o arquivo, mas dá para salvar.'; };
+  const g = document.createElement('div'); g.className = 'grid';
+  const save = document.createElement('button'); save.textContent = 'Salvar';
+  save.onclick = () => {
+    const a = Object.assign(document.createElement('a'), {href: url, download: `teste-web-${n}.${ext}`});
+    document.body.append(a); a.click(); a.remove();
+  };
+  const use = document.createElement('button'); use.textContent = 'Usar na comparação';
+  use.onclick = () => { $('va').src = url; $('cmp').hidden = false; $('cmp').scrollIntoView({block: 'center'}); };
+  g.append(save, use); d.append(v, p, g); $('clips').prepend(d);
+  $('va').src = url;
+}
+
+// ---------- diagnóstico ----------
+$('diag').onclick = async () => {
+  if (busy) return;
+  setBusy(true); say('');
+  const body = $('dt').tBodies[0]; body.replaceChildren(); $('dt').hidden = false; log.diagnostico = [];
+  for (const [label, res, fps] of [['1080p 30', '1920x1080', 30], ['1080p 60', '1920x1080', 60], ['4K 30', '3840x2160', 30], ['4K 60', '3840x2160', 60]]) {
+    const row = body.insertRow(), cells = [0, 1, 2].map(() => row.insertCell());
+    cells[0].textContent = label; cells[1].textContent = 'medindo…';
+    try {
+      await open(res, fps, false);
+      await wait(1500);
+      const f = frames, t = performance.now();
+      await wait(3000);
+      const real = (frames - f) * 1000 / (performance.now() - t);
+      const long = Math.max(live.videoWidth, live.videoHeight), good = real >= fps * .93 && long >= +res.split('x')[0];
+      cells[1].textContent = `${live.videoWidth}×${live.videoHeight}`;
+      cells[2].textContent = hasFrames ? num(real) : '?';
+      if (hasFrames) cells[2].className = good ? 'ok' : 'bad';
+      log.diagnostico.push(`${label}: ${cells[1].textContent}, ${cells[2].textContent} fps`);
+    } catch (e) {
+      cells[1].textContent = 'falhou'; cells[2].textContent = e.name; cells[2].className = 'bad';
+      log.diagnostico.push(`${label}: ${e.name}`);
+      if (e.name === 'NotAllowedError') { say(explain(e)); break; }
+    }
+  }
+  close(); setBusy(false);
+  await reopen();
+};
+
+// ---------- comparação ----------
+let natUrl;
+$('nat').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  if (natUrl) URL.revokeObjectURL(natUrl);
+  natUrl = URL.createObjectURL(f);
+  const v = $('vb');
+  v.onloadedmetadata = () => {
+    $('natinfo').textContent = `Nativa: ${v.videoWidth}×${v.videoHeight} · ${num(f.size / 1e6)} MB · ${num(f.size * 8 / v.duration / 1e6)} Mbps`;
+    log.nativa = $('natinfo').textContent;
+  };
+  v.onerror = () => { $('natinfo').textContent = 'O navegador não conseguiu abrir esse vídeo.'; };
+  v.src = natUrl; $('cmp').hidden = false;
+};
+$('zoom').oninput = e => { for (const id of ['va', 'vb']) $(id).style.transform = `scale(${e.target.value})`; };
+$('play').onclick = () => {
+  const vs = [$('va'), $('vb')].filter(v => v.src), playing = vs.some(v => !v.paused);
+  vs.forEach(v => playing ? v.pause() : v.play().catch(() => {}));
+};
+
+// ---------- relatório ----------
+$('copy').onclick = async () => {
+  const text = JSON.stringify(log, (k, v) => /^(deviceId|groupId)$/.test(k) ? undefined : v, 2);
+  $('report').textContent = text; $('report').hidden = false;
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copiado'; setTimeout(() => $('copy').textContent = 'Copiar relatório', 2000); }
+  catch { say('Não deu para copiar sozinho. Selecione o texto do relatório.'); }
+};
+
+if (!isSecureContext || !navigator.mediaDevices?.getUserMedia) { say('A câmera só funciona com a página aberta em https:// (ou localhost).'); setBusy(true); }
+else if (first < 0) say('Este navegador não grava vídeo. Dá para rodar só o diagnóstico.');
+}
+</script>
+</body>
+</html>
